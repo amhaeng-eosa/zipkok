@@ -6,7 +6,7 @@ import pytest
 from cryptography.exceptions import InvalidTag
 
 from core.crypto import decrypt_address, encrypt_address, generate_key, load_key
-from core.safe_code import ALPHABET, generate_safe_code
+from core.safe_code import ALPHABET, CODE_LENGTH, generate_safe_code
 
 ADDRESS = {
     "name": "홍길동",
@@ -27,7 +27,12 @@ def key(monkeypatch):
 
 def test_safe_code_format():
     code = generate_safe_code()
-    assert re.fullmatch(r"SAFE-[A-Z0-9]{4}-[A-Z0-9]{4}", code)
+    assert re.fullmatch(r"SAFE-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", code)
+
+
+def test_safe_code_has_at_least_64_bits():
+    """OWASP 기준: 추측 공격을 막으려면 토큰 엔트로피가 최소 64비트여야 한다."""
+    assert len(ALPHABET) ** CODE_LENGTH >= 2 ** 64  # 32^16 = 2^80
 
 
 def test_safe_code_has_no_confusing_chars():
@@ -38,7 +43,7 @@ def test_safe_code_has_no_confusing_chars():
 
 def test_safe_code_is_random():
     codes = {generate_safe_code() for _ in range(1000)}
-    assert len(codes) == 1000  # 1000번 뽑아도 겹치지 않음 (경우의 수 약 1.1조)
+    assert len(codes) == 1000  # 1000번 뽑아도 겹치지 않음 (경우의 수 약 1.2 × 10^24)
 
 
 # ---------- 암호화 ----------
@@ -64,6 +69,14 @@ def test_decrypt_with_other_trade_id_fails(key):
     ciphertext, nonce = encrypt_address(ADDRESS, "T-0001", key)
     with pytest.raises(InvalidTag):
         decrypt_address(ciphertext, nonce, "T-0002", key)
+
+
+def test_tampered_ciphertext_fails(key):
+    """암호문을 1비트라도 바꾸면 복호화 실패 (GCM 무결성 검증)."""
+    ciphertext, nonce = encrypt_address(ADDRESS, "T-0001", key)
+    tampered = bytes([ciphertext[0] ^ 1]) + ciphertext[1:]  # 첫 바이트의 1비트만 뒤집음
+    with pytest.raises(InvalidTag):
+        decrypt_address(tampered, nonce, "T-0001", key)
 
 
 def test_decrypt_with_other_key_fails(key):

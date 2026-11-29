@@ -4,12 +4,15 @@
 2. 다른 거래 ID로 복호화 실패 (AAD) → test_crypto.py
 3. 파기된 거래의 코드로 조회 시 실주소 안 나옴
 4. platform.db에 주소 컬럼 없음 + 플랫폼 코드가 zip콕 DB에 접근하지 않음
+5. SAFE 코드가 새도 등록된 주소를 덮어쓸 수 없음 (택배 가로채기 방지)
 + 복호화 단일 지점: decrypt_address()는 book_delivery 안에서만 호출
 """
 
 import ast
 import pathlib
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from core import platform_db
 from tests.conftest import BUYER_ADDRESS, SELLER_ADDRESS
@@ -98,6 +101,25 @@ def test_platform_code_does_not_import_zipkok_db():
             imported.append(node.module or "")
             imported += [a.name for a in node.names]
     assert not any("zipkok_db" in name or "crypto" in name for name in imported)
+
+
+# ---------- 5 ----------
+
+def test_leaked_token_cannot_overwrite_address(service, zdb, courier):
+    """구매자 SAFE 코드가 새도 공격자가 배송지를 자기 주소로 바꿀 수 없다."""
+    seller_token, buyer_token = service.open_trade("T-0002")
+    service.register_address(seller_token, SELLER_ADDRESS)
+    service.register_address(buyer_token, BUYER_ADDRESS)
+
+    attacker = {"name": "공격자", "phone": "010-9999-9999", "road": "어딘가로 1", "detail": "가로채기호"}
+    with pytest.raises(ValueError):
+        service.register_address(buyer_token, attacker)
+
+    service.book_delivery("T-0002")
+    assert courier.bookings[-1]["receiver"] == BUYER_ADDRESS  # 원래 주소로 예약됨
+
+    actions = [r["action"] for r in zdb.execute("SELECT action FROM access_log WHERE trade_id = 'T-0002'")]
+    assert "REGISTER_REJECTED_BUYER" in actions  # 시도 기록이 남음
 
 
 # ---------- 복호화 단일 지점 ----------

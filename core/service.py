@@ -80,7 +80,13 @@ class ZipkokService:
     # ---------- 2. 주소 등록 (zip콕 입력 페이지에서 호출) ----------
 
     def register_address(self, token: str, address: dict, now: datetime | None = None) -> None:
-        """실주소를 암호화해 저장한다. 평문 주소는 어디에도 저장하지 않는다."""
+        """실주소를 암호화해 저장한다. 평문 주소는 어디에도 저장하지 않는다.
+
+        ★ 토큰 1개당 주소는 1번만 등록할 수 있다 (덮어쓰기 금지).
+          예전에는 INSERT OR REPLACE라서, SAFE 코드가 새면 남이 배송지를
+          자기 주소로 바꿔 택배를 가로챌 수 있었다.
+          지금은 addresses.token이 PRIMARY KEY라 두 번째 INSERT를 DB가 거부한다.
+        """
         now = _now(now)
         row = self.conn.execute(
             "SELECT trade_id, role FROM tokens WHERE token = ? AND active = 1", (token,)
@@ -90,10 +96,16 @@ class ZipkokService:
         self._require(row["trade_id"], "OPEN")
 
         ciphertext, nonce = encrypt_address(address, row["trade_id"], self.key)
-        self.conn.execute(
-            "INSERT OR REPLACE INTO addresses (token, ciphertext, nonce) VALUES (?, ?, ?)",
-            (token, ciphertext, nonce),
-        )
+        try:
+            self.conn.execute(
+                "INSERT INTO addresses (token, ciphertext, nonce) VALUES (?, ?, ?)",
+                (token, ciphertext, nonce),
+            )
+        except sqlite3.IntegrityError:
+            # 이미 등록된 토큰 → 거부하고 기록만 남긴다 (누가 덮어쓰려 했는지 추적용)
+            self._log(row["trade_id"], f"REGISTER_REJECTED_{row['role'].upper()}", now)
+            self.conn.commit()
+            raise ValueError("이미 주소가 등록된 SAFE 코드입니다. 수정은 거래를 다시 열어야 합니다.")
         self._log(row["trade_id"], f"REGISTER_{row['role'].upper()}", now)
         self.conn.commit()
 
