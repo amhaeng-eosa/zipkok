@@ -1,4 +1,4 @@
-"""발표 캡처용: 샘플 거래 하나를 만들고 platform.db와 zipkok.db를 나란히 출력한다.
+"""DB 비교 데모: 샘플 거래 하나를 만들고 platform.db와 zipkok.db를 나란히 출력한다.
 
 실행: py scripts/demo_db_compare.py
 - 실제 키(.env)를 쓰지 않고 이번 실행에서만 쓸 임시 키를 만든다.
